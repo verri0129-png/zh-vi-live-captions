@@ -122,7 +122,7 @@ Environment variables: `QWEN_GATE_DB` (silence gate, default -46), `QWEN_TEST_PC
 
 ## Developer tools
 
-- `tools/translate-eval/` — compare translation models offline.
+- `tools/translate-eval/` — compare translation models offline (needs `jq` and `curl`; `brew install jq`).
 - `tools/mai-probe/` — run the real MAI pipeline from an audio file:
   `swiftc -O -o /tmp/mai-probe tools/mai-probe/main.swift Sources/{MAIEngine,Engines,CaptionFlow,Glossary,S2T,MTTranslator,IdleWatchdog}.swift -framework AppKit -framework AVFoundation`
 - `tools/render_demo.swift` — re-render the demo images:

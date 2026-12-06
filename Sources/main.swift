@@ -201,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let e = engine { wire(e) }
     }
 
-    /// 記住使用者選的引擎（~/.config/zh-vi-captions/caption-engine.txt，沒寫就預設 MAI）
+    /// 記住使用者選的引擎（~/.config/zh-vi-captions/caption-engine.txt，沒寫就預設 Soniox）
     private func chosenEngineKind() -> EngineKind {
         let url = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".config/zh-vi-captions/caption-engine.txt")

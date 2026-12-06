@@ -22,6 +22,7 @@ URL=${DEEPINFRA_URL:-https://api.deepinfra.com/v1/openai/chat/completions}
 THROTTLE_S=${THROTTLE_S:-0.4}
 DIR="$WORK/out/$(echo "$MODEL" | tr '/' '_')"
 mkdir -p "$DIR"
+printf %s "$MODEL" > "$DIR/model.name"   # 資料夾名的 / 被換成 _，真名記在這裡給 summary.py 用
 
 ids=("$@")
 if [ ${#ids[@]} -eq 0 ]; then

@@ -34,7 +34,10 @@ def load(workdir):
         d = os.path.join(outroot, model_dir)
         if not os.path.isdir(d):
             continue
-        model = model_dir.replace("_", "/")
+        try:  # run.sh 把真名寫在 model.name；舊輸出沒有就只還原第一個底線（org_name → org/name）
+            model = open(os.path.join(d, "model.name"), encoding="utf-8").read().strip()
+        except OSError:
+            model = model_dir.replace("_", "/", 1)
         for m in meta.values():
             base = os.path.join(d, m["id"])
             try:

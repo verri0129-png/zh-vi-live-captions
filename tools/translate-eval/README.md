@@ -10,6 +10,7 @@ tools/translate-eval/run.sh /tmp/te deepseek-ai/DeepSeek-V4-Flash
 python3 tools/translate-eval/summary.py /tmp/te
 ```
 
+- Needs `jq` (`brew install jq`) and `curl` for `run.sh`.
 - Key: `~/.config/zh-vi-captions/deepinfra.env` with `DEEPINFRA_API_KEY=` (or set `DEEPINFRA_ENV`).
 - Other endpoint: `DEEPINFRA_URL=...`.
 - Reasoning models such as Qwen3 need thinking disabled:
