@@ -123,12 +123,19 @@ final class FilePCM16Source: PCM16Source {
 
 // MARK: - DeepInfra 翻譯
 
-/// 用 DeepInfra（OpenAI 相容介面）把一句話翻成另一邊的語言。
-/// 翻譯提示詞讀使用者自己的檔案；詞庫有內容就整份附在提示詞後面。
+/// 用 DeepInfra 上的 DeepSeek 把一句話翻成另一邊的語言。
+/// 只把「這句真的出現的術語」放進 prompt（整份詞庫塞進去會慢 2.4 倍、貴 20 倍且更不準）。
 final class DeepInfraTranslator: MTTranslator {
+    struct Term { let source: String; let target: String }
+
     private let apiKey: String
     private let model: String
-    private let terms: [Glossary.Term]
+    /// Qwen3 這類預設會思考的模型：request 要帶 chat_template_kwargs.enable_thinking=false，
+    /// 否則一次翻譯會跑 10 秒以上（實測 12s vs 2.4s），字幕直接廢掉。
+    private let noThinking: Bool
+    private let terms: [Term]
+    /// 專有名詞（glossary 的 `terms`）：這些要照原文保留，不要翻
+    private let keepAsIs: [String]
     private let session = URLSession(configuration: .default)
 
     /// 給狀態列顯示用（去掉 provider 前綴）
@@ -140,19 +147,66 @@ final class DeepInfraTranslator: MTTranslator {
     private(set) var totalPromptTokens = 0
     private(set) var totalCompletionTokens = 0
 
-    init(apiKey: String, model: String) {
+    init(apiKey: String, model: String, noThinking: Bool = false) {
         self.apiKey = apiKey
         self.model = model
-        terms = Glossary.loadTranslationTerms()
+        self.noThinking = noThinking
+        // 術語只留「有兩邊對照」的條目，長條目優先（避免短詞先命中）
+        let ctx = Glossary.loadSonioxContext() ?? [:]
+        let raw = (ctx["translation_terms"] as? [[String: Any]]) ?? []
+        var list: [Term] = raw.compactMap { d in
+            guard let s = d["source"] as? String, let t = d["target"] as? String,
+                  !s.isEmpty, !t.isEmpty else { return nil }
+            return Term(source: s, target: t)
+        }
+        list.sort { $0.source.count > $1.source.count }
+        terms = list
+        keepAsIs = ((ctx["terms"] as? [String]) ?? []).sorted { $0.count > $1.count }
     }
 
-    private func systemPrompt(target: String) -> String {
-        let language = target == "vi" ? "越南文" : "繁體中文"
-        var prompt = Glossary.loadTranslatePrompt().replacingOccurrences(of: "{target}", with: language)
-        if !terms.isEmpty {
-            prompt += "\n\n詞彙表：\n" + terms.map { "\($0.source) = \($0.target)" }.joined(separator: "\n")
+    /// 只挑這句真的含有的術語（上限 40 條）。
+    /// **兩邊都要比對**：講中文時命中 source、對方講越南文時命中 target，
+    /// 只比對中文側的話「越南文→中文」那個方向永遠一條都對不到。
+    private func relevantTerms(_ text: String) -> [Term] {
+        let lower = text.lowercased()
+        var out: [Term] = []
+        for t in terms {
+            if out.count >= 40 { break }
+            if lower.contains(t.source.lowercased()) || lower.contains(t.target.lowercased()) {
+                out.append(t)
+            }
         }
-        return prompt
+        return out
+    }
+
+    /// 這句出現的專有名詞（上限 20 條）：照原文保留，不要翻
+    private func relevantKeepAsIs(_ text: String) -> [String] {
+        let lower = text.lowercased()
+        var out: [String] = []
+        for t in keepAsIs {
+            if out.count >= 20 { break }
+            if lower.contains(t.lowercased()) { out.append(t) }
+        }
+        return out
+    }
+
+    private func systemPrompt(text: String, target: String, terms: [Term], keep: [String]) -> String {
+        let table = terms.map { "\($0.source)=>\($0.target)" }.joined(separator: "、")
+        var glossary = table.isEmpty ? "" : "\n術語必須原樣照抄下表（原文=>譯文），不得改寫或另選同義詞：\(table)"
+        if !keep.isEmpty { glossary += "\n以下專有名詞照原文保留、不要翻譯：\(keep.joined(separator: "、"))" }
+        // 越→中：只在這句真的踩到 em/anh/chị/đơn 時才帶規則（每條約 30 tokens）
+        let rules = target == "vi" ? [] : Glossary.relevantViToZhRules(text)
+        let ruleBlock = rules.isEmpty ? "" : "\n翻譯規則（必須遵守）：" + rules.map { "\n- " + $0 }.joined()
+        if target == "vi" {
+            return """
+            你是工作會議的資深中越口譯。把使用者說的句子翻成越南文，只輸出譯文，不要解釋、不要加引號。
+            譯文裡不可以出現任何中文字；人名、公司名、產品代號保留原文。\(glossary)
+            """
+        }
+        return """
+        你是工作會議的資深中越口譯。把使用者說的越南文句子翻成繁體中文，只輸出譯文，不要解釋、不要加引號。
+        只使用繁體字，不要簡體字；人名、公司名、產品代號保留原文。\(glossary)\(ruleBlock)
+        """
     }
 
     /// 串流翻譯：每收到一段 delta 就回呼「目前為止的整段譯文」，回傳可取消的工作。
@@ -168,20 +222,24 @@ final class DeepInfraTranslator: MTTranslator {
         req.timeoutInterval = 25
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
+            "temperature": 0.1,
+            "max_tokens": max(96, trimmed.count * 6),
             "stream": true,
             "stream_options": ["include_usage": true],
             "messages": [
-                ["role": "system", "content": systemPrompt(target: target)],
+                ["role": "system", "content": systemPrompt(text: trimmed, target: target, terms: relevantTerms(trimmed), keep: relevantKeepAsIs(trimmed))],
                 ["role": "user", "content": trimmed],
             ],
         ]
+        if noThinking { body["chat_template_kwargs"] = ["enable_thinking": false] }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         callCount += 1
         let started = Date()
         let sess = session
-        sonioxLog("mai: 串流請求開始 →\(target) \(trimmed.count) 字model=\(model)")
+        let relN = relevantTerms(trimmed).count, keepN = relevantKeepAsIs(trimmed).count
+        sonioxLog("mai: 串流請求開始 →\(target) \(trimmed.count) 字（術語 \(relN) 條、專有名詞 \(keepN) 個）model=\(model)")
         return Task { [weak self] in
             var acc = ""
             var firstAt: Double?
@@ -235,13 +293,16 @@ final class DeepInfraTranslator: MTTranslator {
         req.timeoutInterval = 20
         req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
+            "temperature": 0.1,
+            "max_tokens": max(96, trimmed.count * 6),
             "messages": [
-                ["role": "system", "content": systemPrompt(target: target)],
+                ["role": "system", "content": systemPrompt(text: trimmed, target: target, terms: relevantTerms(trimmed), keep: relevantKeepAsIs(trimmed))],
                 ["role": "user", "content": trimmed],
             ],
         ]
+        if noThinking { body["chat_template_kwargs"] = ["enable_thinking": false] }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         let started = Date()
         callCount += 1
@@ -275,7 +336,7 @@ final class DeepInfraTranslator: MTTranslator {
 
 // MARK: - MAI-Transcribe-2-Streaming 引擎
 
-/// MAI 只做語音辨識（原文），翻譯交給選單上的翻譯模型。
+/// MAI 只做語音辨識（原文），翻譯交給 DeepInfra 的 DeepSeek；兩邊各自比較便宜。
 /// 對外介面與 SonioxEngine 相同：`onPartial(中文欄, 越南文欄)`，顏色由 tone 決定。
 final class MAIEngine: CaptionEngine {
     var onPartial: ((StyledText, StyledText) -> Void)?
@@ -411,7 +472,9 @@ final class MAIEngine: CaptionEngine {
 
     /// session.created 之後才送設定（client 先送會 400）
     private func configure() {
-        let trans: [String: Any] = ["model": deployment]
+        // 有 prompt 就帶著（實驗用：MAI 串流到底吃不吃術語提示）
+        var trans: [String: Any] = ["model": deployment]
+        if let p = ProcessInfo.processInfo.environment["MAI_PROMPT"], !p.isEmpty { trans["prompt"] = p }
         let payload: [String: Any] = [
             "type": "session.update",
             "event_id": "configure-1",

@@ -24,5 +24,40 @@
     "Demo",
     "Acme",
     "WidgetX"
-  ]
+  ],
+  "suppliers": {
+    "canonical": [
+      "Example Parts Co",
+      "Sample Logistics"
+    ],
+    "aliases": {
+      "EPC": "Example Parts Co",
+      "Sample Log": "Sample Logistics"
+    }
+  },
+  "asr_aliases": {
+    "減報": "簡報",
+    "會議是": {
+      "to": "會議室",
+      "context": [
+        "開會",
+        "預約",
+        "簡報"
+      ]
+    }
+  },
+  "zh_display": {
+    "威基特": "WidgetX"
+  },
+  "rules": {
+    "vi_to_zh": [
+      "越南文 em ơi 出現在句首時是「叫對方」的呼語，不是主語——自然帶過或省略。"
+    ],
+    "zh_to_vi": [
+      "Chinese 示範產品 always → 'sản phẩm mẫu'."
+    ],
+    "all": [
+      "Keep person names and pronoun referents consistent with the conversation context."
+    ]
+  }
 }

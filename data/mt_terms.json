@@ -1,5 +1,5 @@
 {
-  "_note": "示範資料（假的）。只給翻譯模型用的詞庫，不會送給 Soniox。",
+  "_note": "示範資料（假的）。只給「本機 ASR ＋ Qwen-MT」用的術語表，與 Soniox 的 context 分開。",
   "_format": "zh_to_vi：中文→越南文；越南文→中文寫在 vi_to_zh。",
   "zh_to_vi": {
     "示範產品": "sản phẩm mẫu"

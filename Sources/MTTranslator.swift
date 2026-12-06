@@ -22,7 +22,7 @@ protocol MTTranslator: AnyObject {
     func translate(_ text: String, to target: String, completion: @escaping (String?) -> Void)
 }
 
-/// 翻譯模型的服務商。決定 body 怎麼組。
+/// 翻譯模型的服務商。決定 body 怎麼組（見 QwenMTTranslator 的說明）。
 enum MTProvider: String {
     case deepinfra
     case qwenMT
@@ -30,20 +30,33 @@ enum MTProvider: String {
 
 // MARK: - Qwen-MT（QwenCloud 專用翻譯模型）
 
-/// Qwen-MT：翻譯專用模型，語言與詞庫走 `translation_options`。
+/// Qwen-MT Flash：翻譯專用模型，實測整句 470ms（V4-Flash 的 1/4.4）、術語命中 92%。
+///
+/// 打法跟通用 LLM 完全不同，接線時三個地方會踩：
+/// 1. **不吃 system prompt**：只有單一 user message。語言與術語一律走 `translation_options`
+///    （`source_lang` / `target_lang` / `terms`），所以 glossary 的規則文字（em ơi 那些）注入不了。
+/// 2. **terms 方向要跟翻譯方向一致**：越→中若照中→越的順序送，模型會把中文換成越南文，
+///    整段變回越南文（實測過）。
+/// 3. **非串流不能帶 `stream_options`**：會回 400。
 final class QwenMTTranslator: MTTranslator {
+    struct Term { let source: String; let target: String }
+
     static let endpoint = "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1/chat/completions"
 
     private let apiKey: String
     private let model: String
     private let label: String
-    private let terms: [Glossary.Term]
+    private let terms: [Term]
+    private let keepAsIs: [String]
     private let session = URLSession(configuration: .default)
 
     var displayName: String { label }
 
     /// 把每次呼叫的 token 用量寫一行到本機帳本（`~/Library/Logs/MeetingCaption-usage/qwen-mt.jsonl`）。
-    /// 單價是寫程式當時的牌價，請自行核對。
+    ///
+    /// 為什麼要自己記：QwenCloud 沒有可讀的用量 API（`/compatible-mode/v1/usage` 等五個路徑全 404），
+    /// 官方只有 CLI 的 `usage payg`，而且要管理登入。回應 body 本身就帶 usage，所以在這裡記最省。
+    /// 單價用 QwenCloud 新加坡區牌價：input $0.16/M、output $0.49/M。
     static func logUsage(model: String, promptTokens: Int, completionTokens: Int) {
         guard promptTokens > 0 || completionTokens > 0 else { return }
         let usd = Double(promptTokens) / 1_000_000 * 0.16
@@ -84,17 +97,68 @@ final class QwenMTTranslator: MTTranslator {
         self.apiKey = apiKey
         self.model = model
         self.label = label
-        terms = Glossary.loadTranslationTerms()
+        let ctx = Glossary.loadSonioxContext() ?? [:]
+        let raw = (ctx["translation_terms"] as? [[String: Any]]) ?? []
+        var list: [Term] = raw.compactMap { d in
+            guard let s = d["source"] as? String, let t = d["target"] as? String,
+                  !s.isEmpty, !t.isEmpty else { return nil }
+            return Term(source: s, target: t)
+        }
+        // 只屬於「本機 1.7B ＋ Qwen-MT Flash」的術語（mt_terms.json）疊在上面，
+        // 不動 Soniox 的 soniox_context.json——Soniox 那邊維持不灌詞庫。
+        for (k, v) in Glossary.loadMTTerms() where !list.contains(where: { $0.source == k }) {
+            list.append(Term(source: k, target: v))
+        }
+        list.sort { $0.source.count > $1.source.count }
+        terms = list
+        keepAsIs = ((ctx["terms"] as? [String]) ?? []).sorted { $0.count > $1.count }
     }
 
-    /// 組 `translation_options`：詞庫裡跟翻譯方向相符的條目整份附上。
-    private func translationOptions(target: String) -> [String: Any] {
-        let sourceIsChinese = target == "vi"
-        let dicts = terms
-            .filter { term in
-                term.source.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) == sourceIsChinese
+    /// 只挑這句真的出現的術語；兩邊都比對（越→中時命中的是越南文那側）
+    ///
+    /// 詞庫存的是繁體，ASR 輸出是簡體——只比原字串會整批對不到（實測「示範產品」
+    /// 明明在句子裡，術語卻沒送出去，模型自由翻譯）。
+    /// 所以先用 S2T 轉成繁體再比一次。
+    private func relevantTerms(_ text: String) -> [Term] {
+        let hay = [text, S2T.shared.convert(text)].map { $0.lowercased() }
+        var out: [Term] = []
+        for t in terms {
+            if out.count >= 45 { break }
+            let src = t.source.lowercased(), tgt = t.target.lowercased()
+            if hay.contains(where: { $0.contains(src) || $0.contains(tgt) }) {
+                out.append(t)
             }
-            .map { ["source": $0.source, "target": $0.target] }
+        }
+        return out
+    }
+
+    private func relevantKeepAsIs(_ text: String) -> [String] {
+        let hay = [text, S2T.shared.convert(text)].map { $0.lowercased() }
+        var out: [String] = []
+        for t in keepAsIs {
+            if out.count >= 5 { break }
+            // 含中文字的詞不能當「照原文保留」送給 Qwen-MT：中文→越南文時會被原樣留在越南文譯文裡
+            // （實測「小明今天請假」→「Hôm nay,小明 xin nghỉ phép」）。越南文→中文時句子本來就沒有中文字。
+            if t.unicodeScalars.contains(where: { (0x4E00...0x9FFF).contains($0.value) }) { continue }
+            let k = t.lowercased()
+            if hay.contains(where: { $0.contains(k) }) { out.append(t) }
+        }
+        return out
+    }
+
+    /// 組 `translation_options`：方向決定 terms 的 source/target 哪邊放中文。
+    /// 專有名詞用「source == target」的 identity 條目送進去，這是它唯一能表達「照原文保留」的辦法。
+    private func translationOptions(text: String, target: String) -> [String: Any] {
+        let rel = relevantTerms(text)
+        var dicts: [[String: String]] = []
+        if target == "vi" {
+            dicts = rel.map { ["source": $0.source, "target": $0.target] }
+        } else {
+            dicts = rel.map { ["source": $0.target, "target": $0.source] }
+        }
+        for k in relevantKeepAsIs(text) where dicts.count < 50 {
+            dicts.append(["source": k, "target": k])
+        }
         return [
             "source_lang": target == "vi" ? "Chinese" : "Vietnamese",
             "target_lang": target == "vi" ? "Vietnamese" : "Traditional Chinese",
@@ -106,7 +170,7 @@ final class QwenMTTranslator: MTTranslator {
         var b: [String: Any] = [
             "model": model,
             "messages": [["role": "user", "content": text]],
-            "translation_options": translationOptions(target: target),
+            "translation_options": translationOptions(text: text, target: target),
         ]
         if stream {
             b["stream"] = true
@@ -144,7 +208,8 @@ final class QwenMTTranslator: MTTranslator {
         callCount += 1
         let started = Date()
         let sess = session
-        sonioxLog("mai: qwen-mt 串流請求開始 →\(target) \(trimmed.count) 字model=\(model)")
+        let relN = relevantTerms(trimmed).count
+        sonioxLog("mai: qwen-mt 串流請求開始 →\(target) \(trimmed.count) 字（術語 \(relN) 條）model=\(model)")
         let modelName = model
         return Task { [weak self] in
             var acc = ""
@@ -165,6 +230,7 @@ final class QwenMTTranslator: MTTranslator {
                     guard let payload = String(line.dropFirst(6)).data(using: .utf8),
                           let d = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] else { continue }
                     if let u = d["usage"] as? [String: Any] {
+                        // 串流的 usage 是最後一包才給的累計值，所以是「覆蓋」不是「累加」
                         let p = u["prompt_tokens"] as? Int ?? 0
                         let c = u["completion_tokens"] as? Int ?? 0
                         if p > 0 || c > 0 {

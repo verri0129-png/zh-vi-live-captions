@@ -1,5 +1,7 @@
 # 示範資料（假的）。每行一個修正：錯字=>正確字
 # Demo data. One rule per line: wrong=>right
+# Soniox 輸出簡體，所以簡體字形也要寫
 減報=>簡報
 减报=>简报
+索尼克斯=>Soniox
 威基特=>WidgetX

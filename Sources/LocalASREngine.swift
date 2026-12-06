@@ -46,7 +46,7 @@ final class LocalASREngine: CaptionEngine {
     private var transCache: [String: String] = [:]  // 句子原文 → 譯文
     private var inflight = Set<String>()
     private var failedAt: [String: Date] = [:]      // 翻譯失敗的句子 3 秒內不重試
-    private var firstSeen: [Int: Date] = [:]        // 第 i 句第一次出現（還是尾巴）的時間，量「越文落後中文多久」
+    private var firstSeen: [Int: Date] = [:]        // 第 i 句第一次出現（還是尾巴）的時間，量「越南文落後中文多久」
     private var doneSeen: [Int: Date] = [:]         // 第 i 句第一次被判為完結的時間
     private var shownTrans: [String] = []           // 上一次畫面上「第 i 句」的譯文（句子被 ASR 改寫、新譯文還沒回來時先沿用）
 

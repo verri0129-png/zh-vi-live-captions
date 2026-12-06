@@ -39,10 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let id: String
         /// 走哪一家：DeepInfra（通用 LLM + system prompt）或 QwenCloud（Qwen-MT 專用翻譯模型）
         var provider: MTProvider = .deepinfra
+        /// Qwen3 系列預設會思考，要送 chat_template_kwargs.enable_thinking=false（否則一句 10 秒以上）
+        let noThinking: Bool
     }
     private static let mtModels: [MTModel] = [
-        MTModel(label: "DeepSeek V4-Flash", id: "deepseek-ai/DeepSeek-V4-Flash"),
-        MTModel(label: "Qwen-MT Flash", id: "qwen-mt-flash", provider: .qwenMT),
+        // 2026-11-03 使用者定調：翻譯模型只留這兩顆，其餘（Gemma／Qwen3 14B／Qwen3.5-35B／Qwen3.6-35B）一律移除。
+        MTModel(label: "DeepSeek V4-Flash", id: "deepseek-ai/DeepSeek-V4-Flash", noThinking: false),
+        MTModel(label: "Qwen-MT Flash（快）", id: "qwen-mt-flash", provider: .qwenMT, noThinking: false),
     ]
     private var mtItems: [NSMenuItem] = []
     /// 「翻譯模型」那一列的父項目：Soniox 自己翻時整列 disable（2026-11-03）
@@ -75,14 +78,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stateFile: URL { shotsDir.appendingPathComponent("state.jsonl") }
 
     // 面板幾何
-    private let panelHeight: CGFloat = 160   // 越文降到 22pt 後收緊（原本 200 會留一條空白）
+    private let panelHeight: CGFloat = 160   // 越南文降到 22pt 後收緊（原本 200 會留一條空白）
     /// 文字區垂直位置：維持原本外觀（中文離面板頂 12pt、越南文離面板頂 80pt）。
     /// 兩欄的裁切框高度已改成「剛好兩行」（52／42pt），所以越南文改吃絕對值、不再接在中文框下面 +4。
     private let origTextTop: CGFloat = 12
     private let transTextTop: CGFloat = 72
     /// 文字區 = 螢幕寬的 30%（1920 → 576pt：中文約 26 字／越南文約 56 字元一行）。
     /// 原本 20%（2026-11-04 改）：越南文長度約是中文的 3.3 倍，窄了兩行只裝得下 4～5 秒的量，
-    /// 講快一點越文就被推走、來不及讀。
+    /// 講快一點越南文就被推走、來不及讀。
     /// **黑底橫條置中、字幕在橫條內靠左起字**（只有橫條置中，字仍從左邊開始長）
     private let textWidthRatio: CGFloat = 0.30
     private var origLeading: NSLayoutConstraint!
@@ -239,7 +242,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let env = AppDelegate.loadEnv("deepinfra.env")
         if let id = env["DEEPINFRA_MODEL"], !id.isEmpty {
-            // env 指到的模型不在選單裡就退回第一個
+            // 2026-11-03：env 指到的模型若已被移除（例如舊的 Qwen3／Gemma），直接退回第一顆，
+            // 不要像以前那樣「照那個 id 造一個 MTModel」——那等於從側門把已移除的模型放回來。
             return Self.mtModels.first(where: { $0.id == id }) ?? Self.mtModels[0]
         }
         return Self.mtModels[0]
@@ -312,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 sonioxLog("engine: deepinfra.env 缺 DEEPINFRA_API_KEY")
                 return nil
             }
-            return DeepInfraTranslator(apiKey: dfKey, model: mt.id)
+            return DeepInfraTranslator(apiKey: dfKey, model: mt.id, noThinking: mt.noThinking)
         case .qwenMT:
             let ds = AppDelegate.loadEnv("dashscope.env")
             guard let dsKey = ds["DASHSCOPE_API_KEY"], !dsKey.isEmpty else {
@@ -739,7 +743,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         origView = CaptionColumnView(font: NSFont.systemFont(ofSize: 22, weight: .semibold),
                                      original: zhOriginalColor, translation: zhTranslationColor,
                                      visibleLines: Int(displayLines))
-        transView = CaptionColumnView(font: NSFont.systemFont(ofSize: 22, weight: .semibold),   // 越文原本 36pt（比中文大），與中文同大小
+        transView = CaptionColumnView(font: NSFont.systemFont(ofSize: 22, weight: .semibold),   // 越南文原本 36pt（比中文大），與中文同大小
                                       original: viOriginalColor, translation: viTranslationColor,
                                       visibleLines: Int(displayLines))
         // 動畫結束才拍快照（滑到一半的畫面沒有診斷價值）

@@ -34,7 +34,6 @@ This is a personal, non-commercial project. Development is paused while I look f
 - Mute the microphone, and choose a pickup distance (far = no filtering, the default / medium / near / very near).
 - Soniox engine only: auto-stop after 10 idle minutes, to avoid paying for silence.
 - Simplified → Traditional Chinese conversion (OpenCC dictionaries), plus editable correction and glossary files.
-- Your own translation prompt (`translate_prompt.txt`) and your own glossary. This public version ships only a basic demo prompt and a basic way of passing the glossary to the translator; the author's own tuned version is not included.
 
 The menu bar item is **字**; the app UI is in Traditional Chinese: 開始字幕 start (⌘S), 停止字幕 stop (⌘.), 靜音麥克風 mute (⌘M), 引擎 engine, 翻譯模型 translation model, 收音距離 pickup distance.
 
@@ -57,7 +56,7 @@ These four are what is built in. The menu also offers exactly two translation mo
 
 - Soniox session settings: `language_hints` and the translation pair (`Sources/Engines.swift`).
 - Language detection: Han characters are treated as Chinese and Latin letters as Vietnamese, plus a Vietnamese-letter check on translations (`Engines.swift`, `MAIEngine.swift`, `LocalASREngine.swift`).
-- Translation prompt and language parameters (`MAIEngine.swift`, `MTTranslator.swift`, `Glossary.swift`).
+- Translation prompts, language parameters and pronoun rules (`MAIEngine.swift`, `MTTranslator.swift`, `Glossary.swift`).
 - Text handling: Simplified → Traditional conversion (`S2T.swift`), space-based line breaking for the second column (`CaptionFlow.swift`, `main.swift`), sentence splitting for the local engine (`LocalASREngine.swift`).
 - Glossary format and tools (`zh_to_vi` / `vi_to_zh`), the two fixed columns, caption sharing fields and the Chinese-only UI.
 
@@ -93,12 +92,10 @@ Everything in `data/` is **fake demo data**; replace it with your own.
 D="$HOME/Library/Application Support/MeetingCaption"
 mkdir -p "$D/opencc"
 cp tools/opencc/*.txt "$D/opencc/"     # without this, Chinese stays Simplified
-cp data/corrections.txt data/vi_corrections.txt data/mt_terms.json data/translate_prompt.txt soniox_context.json "$D/"
+cp data/corrections.txt data/vi_corrections.txt data/mt_terms.json soniox_context.json "$D/"
 ```
 
-`translate_prompt.txt` is the translation prompt for the DeepSeek option; edit it as you like (`{target}` becomes the target language). Qwen-MT takes no prompt, only the glossary.
-
-Soniox does not send the glossary by default. Create an empty file `soniox_context_on` in that folder to enable it.
+Soniox does not send the glossary by default (it adds input cost). Create an empty file `soniox_context_on` in that folder to enable it.
 
 After editing `data/glossary.json`, regenerate the context file and copy it again:
 
@@ -106,6 +103,8 @@ After editing `data/glossary.json`, regenerate the context file and copy it agai
 node tools/gen_soniox_context.js
 cp soniox_context.json "$D/"
 ```
+
+(`tools/export_asr_terms.py` exports a hot-word list to `data/asr_terms.json`; the app does not read it.)
 
 ### Local Qwen3-ASR server (not included)
 
@@ -123,6 +122,7 @@ Environment variables: `QWEN_GATE_DB` (silence gate, default -46), `QWEN_TEST_PC
 
 ## Developer tools
 
+- `tools/translate-eval/` — compare translation models offline.
 - `tools/mai-probe/` — run the real MAI pipeline from an audio file:
   `swiftc -O -o /tmp/mai-probe tools/mai-probe/main.swift Sources/{MAIEngine,Engines,CaptionFlow,Glossary,S2T,MTTranslator,IdleWatchdog}.swift -framework AppKit -framework AVFoundation`
 - `tools/render_demo.swift` — re-render the demo images:
@@ -154,7 +154,7 @@ MIT ([LICENSE](LICENSE)). The OpenCC dictionaries in `tools/opencc/` are Apache-
 
 **關於引擎**：Soniox（目前仍是預設）是作者前幾次實際開會時暫時用的付費 API；目標是把辨識和翻譯盡量換成免費、開源的模型。本機 Qwen3-ASR 引擎是起步，它的翻譯仍呼叫雲端 API。
 
-**功能**：雙向中越字幕（中文區與越南文區各兩行，原文與譯文用顏色區分）、逐字穩定排版（斷行點凍結、整行上推）、越南文在空白處換行、麥克風靜音與收音距離、閒置 10 分鐘自動停止（只有 Soniox 引擎）、簡轉繁與可自訂的修正表／詞庫／翻譯提示詞。公開版附的是基本示範提示詞與基本的詞庫帶入，作者自己調過的版本不在裡面。
+**功能**：雙向中越字幕（中文區與越南文區各兩行，原文與譯文用顏色區分）、逐字穩定排版（斷行點凍結、整行上推）、越南文在空白處換行、麥克風靜音與收音距離、閒置 10 分鐘自動停止（只有 Soniox 引擎）、簡轉繁與可自訂的修正表／詞庫。
 
 **引擎（停止時可從選單切換）**：Soniox v6（預設，付費 API）、MAI、GPT live transcribe、本機 Qwen3-ASR 1.7B（服務要自己架，本 repo 不含）。內建就這四種，後三種的翻譯模型也只有選單上兩個；要再加別的得改程式。
 
@@ -166,7 +166,7 @@ MIT ([LICENSE](LICENSE)). The OpenCC dictionaries in `tools/opencc/` are Apache-
 
 - Soniox 的語言設定（`Engines.swift`）。
 - 語言判斷（目前漢字視為中文、拉丁字母視為越南文）。
-- 翻譯提示詞與語言參數。
+- 翻譯提示詞、語言參數與代名詞規則。
 - 簡轉繁、依空白斷行、本機引擎的切句。
 - 詞庫格式（`zh_to_vi`／`vi_to_zh`）、固定的兩欄、字幕分享欄位與中文介面。
 

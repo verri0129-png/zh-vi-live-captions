@@ -96,6 +96,8 @@ protocol CaptionEngine: AnyObject {
     var onPartial: ((StyledText, StyledText) -> Void)? { get set }
     var onStatus: ((String) -> Void)? { get set }
     /// 閒置太久（預設 10 分鐘沒收到任何字）時呼叫：由 UI 層負責停止收音。
+    /// 為什麼要有：Soniox 對「連線開著但沒講話」照收整段串流時間（官方 keepalive 文件：
+    /// billed for the full stream duration），閒置的空氣照樣 $0.06/hr，忘了關一晚就是 $0.5。
     var onIdle: (() -> Void)? { get set }
     var mistranslatedTransTokens: Int { get }
     var lastUttZhChars: Int { get }
@@ -103,7 +105,7 @@ protocol CaptionEngine: AnyObject {
     var sentenceCount: Int { get }
     func start() async throws
     func stop()
-    /// (送出 bytes, 送出 frames, 訊息數, 中文 token 數, 越文 token 數)
+    /// (送出 bytes, 送出 frames, 訊息數, 中文 token 數, 越南文 token 數)
     func statsSnapshot() -> (Int, Int, Int, Int, Int)
 }
 
@@ -116,6 +118,9 @@ final class SonioxEngine: CaptionEngine {
     var onIdle: (() -> Void)?
 
     // ── 閒置自動停止（2026-11-03）─────────────────────────────────────────
+    // Soniox 對「連線開著但沒講話」照收整段時間：官方 keepalive 文件明寫
+    // billed for the full stream duration。實測空檔的損益兩平點是約 10 分鐘
+    // （每次連線的詞庫 $0.0026–0.0053 ÷ 音訊 $0.001/分鐘），所以超過就斷線重開才省。
     // 上限可用 ~/.config/zh-vi-captions/caption-idle-min.txt 調（分鐘；0 或負數＝關閉）。
     private lazy var idle = IdleWatchdog { [weak self] in self?.handleIdle() }
 
@@ -229,10 +234,12 @@ final class SonioxEngine: CaptionEngine {
 
         let ctxFile = Glossary.loadSonioxContext()
         let context: [String: Any] = ctxFile ?? ["terms": Glossary.loadTerms()]
-        // 預設不送詞庫；要送：建立空檔 ~/Library/Application Support/MeetingCaption/soniox_context_on。
+        // 2026-11-03：改用 stt-rt-v6，預設「不送詞庫」。
+        // 詞庫是每次連線重送的 input text tokens；不送比較省，需要時用開關檔打開。
+        // 要恢復：建立空檔 ~/Library/Application Support/MeetingCaption/soniox_context_on（詞庫檔仍在同一層）。
         let ctxSwitch = NSHomeDirectory() + "/Library/Application Support/MeetingCaption/soniox_context_on"
         let sonioxSendContext = FileManager.default.fileExists(atPath: ctxSwitch)
-        sonioxLog("context 送出=\(sonioxSendContext) terms=\((context["terms"] as? [Any])?.count ?? 0) translation_terms=\((context["translation_terms"] as? [Any])?.count ?? 0)")
+        sonioxLog("context 送出=\(sonioxSendContext)（v6 預設不灌詞庫）terms=\((context["terms"] as? [Any])?.count ?? 0) translation_terms=\((context["translation_terms"] as? [Any])?.count ?? 0)")
         S2T.shared.loadIfNeeded()   // 簡→繁字典（讀不到就整層停用）
         var config: [String: Any] = [
             "model": "stt-rt-v6",
@@ -329,7 +336,7 @@ final class SonioxEngine: CaptionEngine {
             sonioxLog(String(format: "s2t 統計：轉換 %d 次、平均 %.2fms、最後一次 %.2fms", S2T.shared.totalCalls, S2T.shared.averageMillis, S2T.shared.lastMillis))
         }
         if mistranslatedTransTokens > 0 {
-            sonioxLog("譯文語言異常合計：丟棄 \(mistranslatedTransTokens) 顆（中文欄 \(mistranslatedZhSegments) 段、越文欄 \(mistranslatedViSegments) 段）")
+            sonioxLog("譯文語言異常合計：丟棄 \(mistranslatedTransTokens) 顆（中文欄 \(mistranslatedZhSegments) 段、越南文欄 \(mistranslatedViSegments) 段）")
         }
     }
 
@@ -358,11 +365,11 @@ final class SonioxEngine: CaptionEngine {
     /// 閒置到上限：先收掉連線，再通知 UI（UI 負責把選單狀態、面板收尾）。
     private func handleIdle() {
         guard running else { return }
-        sonioxLog("idle: 時間到，自動停止")
+        sonioxLog("idle: 時間到，自動停止（目前連線的詞庫費已付，重新開始會再付一次）")
         onIdle?()
     }
 
-    /// 給快照用的統計：(送出 bytes, 送出 frames, 收到的訊息數, 中文 token 數, 越文 token 數)
+    /// 給快照用的統計：(送出 bytes, 送出 frames, 收到的訊息數, 中文 token 數, 越南文 token 數)
     func statsSnapshot() -> (Int, Int, Int, Int, Int) {
         (sentBytes, sentFrames, msgCount, finalZh.count, finalVi.count)
     }

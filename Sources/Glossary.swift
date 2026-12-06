@@ -20,28 +20,39 @@ enum Glossary {
         return json   // 也接受檔案本身就是 context 物件
     }
 
-    /// 翻譯提示詞：讀使用者自己的 translate_prompt.txt；`{target}` 會換成目標語言。
-    static var translatePromptURL: URL { directory.appendingPathComponent("translate_prompt.txt") }
-    static let defaultTranslatePrompt = "把這句翻成{target}，只輸出譯文。"
+    /// 越→中的語言學規則（glossary.json 的 `rules.vi_to_zh`）。
+    /// 原本是英文學術版，實測（32 句離屏）會把「em」一律當主語 → 譯成「我，」，
+    /// 反而讓 `anh qua lấy giúp em`（我過去幫你拿）方向譯反。改成中文版＋一行示例才對。
+    private static let pronounRules: [String] = [
+        "越南文的 em ơi 出現在句首時是「叫對方」的呼語（對象是聽話的人），不是主語——不要譯成妹妹，也不要譯成「我」；自然帶過或省略。",
+        "代名詞要按「誰在說話」來譯：說話者自稱 anh/chị（我），稱對方 em（你）；反之亦然。不要直譯成哥哥/妹妹這類親屬稱謂。",
+        "例：Em ơi, anh qua lấy giúp em nhé → （欸）我過去幫你拿喔。",
+    ]
+    private static let pronounTriggers = ["em", "anh", "chị"]
 
-    static func loadTranslatePrompt() -> String {
-        let text = (try? String(contentsOf: translatePromptURL, encoding: .utf8))?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return text.isEmpty ? defaultTranslatePrompt : text
+    /// 整詞比對（越南文「em」也會出現在 xem/đem/thêm 裡，用 contains 會誤觸發）。
+    private static func containsWord(_ haystack: String, _ needle: String) -> Bool {
+        let hay = Array(haystack.lowercased()), nee = Array(needle)
+        guard !nee.isEmpty, hay.count >= nee.count else { return false }
+        for i in 0...(hay.count - nee.count) where Array(hay[i..<(i + nee.count)]) == nee {
+            let before = i == 0 ? " " : hay[i - 1]
+            let after = i + nee.count >= hay.count ? " " : hay[i + nee.count]
+            if !before.isLetter && !after.isLetter { return true }
+        }
+        return false
     }
 
-    struct Term { let source: String; let target: String }
-
-    /// 翻譯用詞庫：soniox_context.json 的 `translation_terms` 加上 mt_terms.json。
-    static func loadTranslationTerms() -> [Term] {
-        let raw = (loadSonioxContext()?["translation_terms"] as? [[String: Any]]) ?? []
-        var out: [Term] = raw.compactMap { d in
-            guard let s = d["source"] as? String, let t = d["target"] as? String,
-                  !s.isEmpty, !t.isEmpty else { return nil }
-            return Term(source: s, target: t)
+    /// 這句越南文該帶哪幾條規則（沒命中就回空陣列，prompt 不變大）。
+    static func relevantViToZhRules(_ text: String) -> [String] {
+        if let ctx = loadSonioxContext(),
+           let custom = ctx["rules_vi_to_zh"] as? [String], !custom.isEmpty {
+            // 詞庫自己帶規則時照它的（不猜 trigger，全部注入）
+            return custom
         }
-        for (k, v) in loadMTTerms() where !out.contains(where: { $0.source == k }) {
-            out.append(Term(source: k, target: v))
+        var out: [String] = []
+        if pronounTriggers.contains(where: { containsWord(text, $0) }) { out += pronounRules }
+        if containsWord(text, "đơn") {
+            out.append("越南文 đơn 在訂單語境要譯成「訂單」。")
         }
         return out
     }
@@ -62,7 +73,8 @@ enum Glossary {
         }
     }
 
-    /// 只給翻譯模型用的詞庫（不會送給 Soniox）。
+    /// 只給「本機 1.7B ＋ Qwen-MT Flash」用的術語表（與 Soniox 的 context 分開）。
+    /// 使用者定調：Soniox 預設不灌詞庫，所以這裡的條目不可以流進 `soniox_context.json`。
     static var mtTermsURL: URL { directory.appendingPathComponent("mt_terms.json") }
 
     static func loadMTTerms() -> [(String, String)] {
