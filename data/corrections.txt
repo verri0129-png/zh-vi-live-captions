@@ -1,0 +1,5 @@
+# 示範資料（假的）。每行一個修正：錯字=>正確字
+# Demo data. One rule per line: wrong=>right
+減報=>簡報
+减报=>简报
+威基特=>WidgetX

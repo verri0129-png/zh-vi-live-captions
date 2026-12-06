@@ -1,0 +1,8 @@
+MeetingCaptionSoniox
+MeetingCaptionSoniox.app/
+AppIcon.iconset/
+*.pcm
+*.env
+*.bak-*
+__pycache__/
+.DS_Store

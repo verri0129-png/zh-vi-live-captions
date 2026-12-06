@@ -1,0 +1,28 @@
+{
+  "zh_to_vi": {
+    "示範產品": "sản phẩm mẫu",
+    "訂單": "đơn hàng",
+    "交期": "ngày giao hàng",
+    "會議室": "phòng họp",
+    "簡報": "bài thuyết trình",
+    "測試報告": "báo cáo thử nghiệm",
+    "示範公司": "Acme Demo"
+  },
+  "vi_to_zh": {
+    "sản phẩm mẫu": "示範產品",
+    "đơn hàng": "訂單",
+    "ngày giao hàng": "交期",
+    "phòng họp": "會議室",
+    "bài thuyết trình": "簡報",
+    "báo cáo thử nghiệm": "測試報告",
+    "Acme Demo": "示範公司"
+  },
+  "keep_as_is": [
+    "QC",
+    "HR",
+    "IT",
+    "Demo",
+    "Acme",
+    "WidgetX"
+  ]
+}

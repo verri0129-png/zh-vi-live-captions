@@ -1,0 +1,5 @@
+# 示範資料（假的）。越南文修正：模型輸出=>你的標準用語
+# Demo data. Vietnamese rewrite rules: model output=>your preferred wording
+bài trình bày=>bài thuyết trình
+thời hạn giao hàng=>ngày giao hàng
+widget x=>WidgetX
